@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>NEXORA — Agent ID holders only</title>
+<style>
+  :root {
+    --bg: #0b0e14; --card: #141a26; --border: #26314a;
+    --text: #e8edf7; --muted: #93a1bb; --accent: #f0b90b;
+    --ok: #2ecc71; --bad: #e74c3c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 24px;
+  }
+  .card {
+    width: 100%; max-width: 460px; background: var(--card);
+    border: 1px solid var(--border); border-radius: 16px; padding: 28px;
+  }
+  h1 { margin: 0 0 4px; font-size: 28px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: 14px; line-height: 1.5; }
+  .row {
+    display: flex; justify-content: space-between; padding: 10px 0;
+    border-top: 1px solid var(--border); font-size: 15px;
+  }
+  .row span:first-child { color: var(--muted); }
+  .bar { height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; margin: 6px 0 14px; }
+  .bar > div { height: 100%; width: 0%; background: var(--accent); transition: width .4s; }
+  .fineprint { color: var(--muted); font-size: 12.5px; line-height: 1.55; margin: 14px 0 0; }
+  .status { font-size: 14px; margin: 14px 0 0; min-height: 20px; word-break: break-word; }
+  .status.ok { color: var(--ok); } .status.bad { color: var(--bad); }
+  button {
+    width: 100%; margin-top: 18px; padding: 14px; border: 0; border-radius: 10px;
+    background: var(--accent); color: #111; font-size: 16px; font-weight: 700;
+    cursor: pointer;
+  }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .qty { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
+  .qty label { color: var(--muted); font-size: 14px; }
+  .qty input {
+    width: 80px; padding: 8px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font-size: 15px;
+  }
+  a { color: var(--accent); }
+  code { font-size: 12px; word-break: break-all; }
+</style>
+</head>
+<body>
+<main class="card">
+  <h1 id="collectionName">NEXORA</h1>
+  <p class="sub">
+    A 10,000-piece ERC-721 collection on BNB Chain, mintable
+    <strong>only by Agent ID holders</strong>.
+  </p>
+
+  <div class="row"><span>Minted</span><span id="supply">— / 10,000</span></div>
+  <div class="bar"><div id="supplyBar"></div></div>
+  <div class="row"><span>Mint price</span><span id="price">0.0011 BNB</span></div>
+  <div class="row"><span>Max per wallet</span><span id="maxPerWallet">—</span></div>
+  <div class="row"><span>Your wallet</span><span id="wallet">not connected</span></div>
+  <div class="row"><span>Agent ID</span><span id="agentId">—</span></div>
+  <div class="row"><span>You minted</span><span id="youMinted">—</span></div>
+
+  <div class="qty">
+    <label for="quantity">Quantity</label>
+    <input id="quantity" type="number" min="1" step="1" value="1" />
+    <span id="totalCost" style="color:var(--muted);font-size:14px"></span>
+  </div>
+
+  <button id="actionBtn">Connect wallet</button>
+  <p class="status" id="status"></p>
+
+  <p class="fineprint">
+    The 0.0011 BNB mint price is paid to the project contract.
+    BNB Chain network gas is charged separately by your wallet and goes to
+    network validators — the project does not receive any gas fees.
+    This is not a free mint. Secondary-sale royalty: 5% (ERC-2981).
+  </p>
+  <p class="fineprint">Contract: <code id="contractAddr">not deployed yet</code></p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+<script src="config.js"></script>
+<script>
+(function () {
+  const cfg = window.MINT_CONFIG;
+  const ZERO = "0x0000000000000000000000000000000000000000";
+  const deployed = cfg.contractAddress && cfg.contractAddress.toLowerCase() !== ZERO;
+
+  const ABI = [
+    "function mint(uint256 quantity) payable returns (uint256)",
+    "function totalMinted() view returns (uint256)",
+    "function MAX_SUPPLY() view returns (uint256)",
+    "function MINT_PRICE() view returns (uint256)",
+    "function maxPerWallet() view returns (uint256)",
+    "function mintedPerWallet(address) view returns (uint256)",
+    "function mintPaused() view returns (bool)",
+    "function isAgentIDHolder(address) view returns (bool)",
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const btn = $("actionBtn"), statusEl = $("status");
+  let provider, signer, contract, account = null;
+  let priceWei = ethers.parseEther(cfg.mintPriceBnb);
+  let maxPerWallet = null, youMinted = 0, hasAgentId = false, paused = false;
+
+  $("collectionName").textContent = cfg.collectionName;
+  document.title = cfg.collectionName + " — Agent ID holders only";
+  if (deployed) {
+    $("contractAddr").innerHTML =
+      '<a href="' + cfg.explorerUrl + "/address/" + cfg.contractAddress +
+      '" target="_blank" rel="noopener">' + cfg.contractAddress + "</a>";
+  }
+
+  function setStatus(msg, kind) {
+    statusEl.textContent = msg || "";
+    statusEl.className = "status" + (kind ? " " + kind : "");
+  }
+
+  function refreshTotal() {
+    const q = Math.max(1, parseInt($("quantity").value || "1", 10) || 1);
+    $("totalCost").textContent =
+      "= " + ethers.formatEther(priceWei * BigInt(q)) + " BNB + gas";
+  }
+  $("quantity").addEventListener("input", refreshTotal);
+  refreshTotal();
+
+  function refreshButton() {
+    if (!deployed) {
+      btn.textContent = "Mint not live yet";
+      btn.disabled = true;
+      setStatus("The contract has not been deployed yet. Check back soon.");
+      return;
+    }
+    if (!account) { btn.textContent = "Connect wallet"; btn.disabled = false; return; }
+    if (paused) { btn.textContent = "Mint paused"; btn.disabled = true; return; }
+    if (!hasAgentId) {
+      btn.textContent = "Agent ID required";
+      btn.disabled = true;
+      setStatus("This wallet holds no Agent ID, so it cannot mint.", "bad");
+      return;
+    }
+    if (maxPerWallet !== null && youMinted >= maxPerWallet) {
+      btn.textContent = "Wallet limit reached";
+      btn.disabled = true;
+      return;
+    }
+    btn.textContent = "Mint";
+    btn.disabled = false;
+  }
+
+  async function readChainState() {
+    // Read-only provider so supply shows even before connecting.
+    const readProvider = new ethers.JsonRpcProvider(cfg.rpcUrl);
+    const readContract = new ethers.Contract(cfg.contractAddress, ABI, readProvider);
+    const [minted, maxSupply, price, cap, isPaused] = await Promise.all([
+      readContract.totalMinted(), readContract.MAX_SUPPLY(),
+      readContract.MINT_PRICE(), readContract.maxPerWallet(),
+      readContract.mintPaused(),
+    ]);
+    priceWei = price; maxPerWallet = Number(cap); paused = isPaused;
+    $("supply").textContent =
+      minted.toLocaleString() + " / " + maxSupply.toLocaleString();
+    $("supplyBar").style.width =
+      (Number(minted) * 100 / Number(maxSupply)).toFixed(2) + "%";
+    $("price").textContent = ethers.formatEther(price) + " BNB";
+    $("maxPerWallet").textContent = cap.toString();
+    refreshTotal();
+  }
+
+  async function readAccountState() {
+    if (!account || !contract) return;
+    const [holder, minted] = await Promise.all([
+      contract.isAgentIDHolder(account), contract.mintedPerWallet(account),
+    ]);
+    hasAgentId = holder; youMinted = Number(minted);
+    $("agentId").textContent = holder ? "yes ✓" : "no ✗";
+    $("youMinted").textContent = minted.toString();
+  }
+
+  async function ensureChain() {
+    const net = await provider.getNetwork();
+    if (Number(net.chainId) === cfg.chainId) return true;
+    try {
+      await window.ethereum.request({
+        method: "wallet_switchEthereumChain",
+        params: [{ chainId: cfg.chainIdHex }],
+      });
+      return true;
+    } catch (e) {
+      if (e && e.code === 4902) {
+        await window.ethereum.request({
+          method: "wallet_addEthereumChain",
+          params: [{
+            chainId: cfg.chainIdHex, chainName: "BNB Chain",
+            nativeCurrency: { name: "BNB", symbol: "BNB", decimals: 18 },
+            rpcUrls: [cfg.rpcUrl], blockExplorerUrls: [cfg.explorerUrl],
+          }],
+        });
+        return true;
+      }
+      throw e;
+    }
+  }
+
+  async function connect() {
+    if (!window.ethereum) {
+      setStatus("No EVM wallet found. Install MetaMask or use Binance Wallet.", "bad");
+      return;
+    }
+    provider = new ethers.BrowserProvider(window.ethereum);
+    const accounts = await provider.send("eth_requestAccounts", []);
+    account = accounts[0];
+    if (!(await ensureChain())) return;
+    provider = new ethers.BrowserProvider(window.ethereum);
+    signer = await provider.getSigner();
+    contract = new ethers.Contract(cfg.contractAddress, ABI, signer);
+    $("wallet").textContent = account.slice(0, 6) + "…" + account.slice(-4);
+    await readChainState();
+    await readAccountState();
+    setStatus("");
+    refreshButton();
+  }
+
+  async function mint() {
+    const q = Math.max(1, parseInt($("quantity").value || "1", 10) || 1);
+    try {
+      btn.disabled = true;
+      setStatus("Confirm the transaction in your wallet…");
+      const tx = await contract.mint(q, { value: priceWei * BigInt(q) });
+      setStatus("Transaction sent: " + tx.hash + " — waiting for confirmation…");
+      await tx.wait();
+      setStatus("Minted! Transaction confirmed.", "ok");
+      await readChainState();
+      await readAccountState();
+    } catch (e) {
+      const msg = (e && (e.shortMessage || e.reason || e.message)) || String(e);
+      setStatus("Mint failed: " + msg, "bad");
+    } finally {
+      refreshButton();
+    }
+  }
+
+  btn.addEventListener("click", () => {
+    (account ? mint() : connect()).catch((e) =>
+      setStatus("Error: " + ((e && e.message) || e), "bad"));
+  });
+
+  if (window.ethereum) {
+    window.ethereum.on("accountsChanged", () => location.reload());
+    window.ethereum.on("chainChanged", () => location.reload());
+  }
+
+  if (deployed) {
+    readChainState().then(refreshButton).catch(() => refreshButton());
+  } else {
+    refreshButton();
+  }
+})();
+</script>
+</body>
+</html>
