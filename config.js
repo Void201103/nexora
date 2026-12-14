@@ -1,11 +1,7 @@
 // ============================================================
-// PLACEHOLDER CONFIG — replace after deployment, before launch.
 // ============================================================
 window.MINT_CONFIG = {
-  // TODO: paste the deployed Nexora contract address here.
-  // While this is the zero address, the page shows "not deployed yet"
-  // and the mint button stays disabled.
-  contractAddress: "0x0000000000000000000000000000000000000000",
+  contractAddress: "0x4b65308E91Eb9a345A6261EE1e209cF704656770",
 
   // BNB Chain mainnet.
   chainId: 56,
